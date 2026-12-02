@@ -378,6 +378,12 @@ class Device(CoreObject):
                 # that is this hub
                 and hub.library == self.library
                 and hub.adapter_name == self.adapter_name
+                # and not another one like it (if this one was renamed after loading
+                # the available devices, the label is of no device in the model)
+                and (
+                    hub.name == self.name
+                    or not any(model.filter_devices(name=hub.name))
+                )
                 # and has not been loaded into the model
                 and not any(
                     model.filter_devices(
@@ -448,6 +454,9 @@ def get_available_devices(core: CMMCorePlus) -> list[AvailableDevice]:
             != DeviceInitializationState.InitializedSuccessfully
         ):
             continue
+        if hub_dev is not None:
+            # tell apart identical hubs
+            hub_dev = dataclasses.replace(hub_dev, name=hub_label)
         for child in core.getInstalledDevices(hub_label):
             dev = AvailableDevice(
                 library=lib_name, adapter_name=child, library_hub=hub_dev

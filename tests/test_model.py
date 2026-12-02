@@ -327,6 +327,26 @@ def test_hubs_with_custom_label(lib: str, hub_adapter: str) -> None:
     assert peripherals
 
 
+def test_peripherals_of_identical_hubs() -> None:
+    """Each hub offers its own peripherals, also after being renamed."""
+    core = CMMCorePlus()
+    for label in ("Hub1", "Hub2"):
+        core.loadDevice(label, "DemoCamera", "DHub")
+        core.initializeDevice(label)
+    model = Microscope.create_from_core(core)
+
+    def peripherals(label: str) -> list[str]:
+        hub = model.get_device(label)
+        return [dev.adapter_name for dev in hub.available_peripherals(model)]
+
+    for label in ("Hub1", "Hub2"):
+        assert peripherals(label) == list(core.getInstalledDevices(label))
+
+    # its label in `model.available_devices` is still the old one
+    model.get_device("Hub1").name = "Hub3"
+    assert peripherals("Hub3") == list(core.getInstalledDevices("Hub1"))
+
+
 @pytest.fixture
 def model_with_port() -> Microscope:
     """A model read from a file whose hub is declared before its com port.
