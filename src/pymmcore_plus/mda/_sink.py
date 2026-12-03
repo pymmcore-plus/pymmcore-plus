@@ -121,7 +121,7 @@ class OmeWritersSink(SinkProtocol):
         # at most 5 non-position axes (t, c, z, y, x), so instead of a separate camera
         # axis the cameras are folded into the channel axis.
         self._reorder = None
-        channel_cameras = camera_channels(sequence, meta)
+        channel_cameras = cameras_per_channel(sequence, meta)
         if any(len(cams) > 1 for cams in channel_cameras):
             dims, self._reorder = _fold_cameras_into_channels(
                 list(useq_settings["dimensions"]), channel_cameras
@@ -217,18 +217,21 @@ def _channel_name(coord: Any, idx: int) -> str:
     return str(coord) if coord is not None else f"c{idx}"
 
 
-def camera_channels(sequence: MDASequence, meta: SummaryMetaV1) -> list[list[str]]:
-    """Return the camera channel names that each channel of `sequence` acquires.
+def cameras_per_channel(sequence: MDASequence, meta: SummaryMetaV1) -> list[list[str]]:
+    """Return the camera names for each channel of the MDA sequence.
 
-    One list per channel (a single list without channels), with one name per frame
-    each event of that channel yields: the physical cameras of a Multi Camera, or
-    just the camera's label for a single camera.
+    Returns one list per channel in `sequence`, or a single list if it has no
+    channels. Each list names the cameras that channel uses for acquisition: the
+    physical cameras of a Multi Camera, or the label of a single camera. For
+    example, `[["Camera1", "Camera2"], ["Camera1"]]` means the first channel uses a
+    Multi Camera and the second a single camera.
 
-    A channel acquires with the camera its preset sets as Core-Camera. A preset
-    that sets none keeps whichever camera is selected when it is applied, which
-    depends on the channel before it; that only gives a known frame count when all
-    the cameras yield the same number of frames per event, so if they do not,
-    every channel preset must set Core-Camera.
+    If a channel's preset does not explicitly set Core-Camera, the channel is assumed
+    to use the camera selected at the start of the acquisition, after the setup event
+    and the first channel are applied. During acquisition it actually keeps whichever
+    camera the previous channel selected, so the assumption only holds when all
+    cameras yield the same number of frames per event. If they do not, a ValueError
+    is raised, and every channel preset must set Core-Camera.
     """
     infos = meta["image_infos"]
     if not infos:
@@ -289,7 +292,7 @@ def _fold_cameras_into_channels(
     """Fold the per-event camera axis of a multi-camera run into the channel axis.
 
     Frames arrive in the order of `dims`, each event yielding one frame per camera
-    of its channel (`channel_cameras`, see `camera_channels`), camera innermost.
+    of its channel (`channel_cameras`, see `cameras_per_channel`), camera innermost.
     They are stored with a single channel axis holding one entry per camera of
     each channel: named `<channel>-<camera>` as Micro-Manager names them, or just
     `<channel>` for a single-camera channel. It replaces the original channel axis

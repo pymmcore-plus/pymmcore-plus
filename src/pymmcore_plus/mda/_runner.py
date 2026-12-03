@@ -18,7 +18,7 @@ from useq import MDASequence
 
 from pymmcore_plus._logger import exceptions_logged, logger
 from pymmcore_plus.mda._generator_sequence import GeneratorMDASequence
-from pymmcore_plus.mda._sink import OmeWritersSink, camera_channels
+from pymmcore_plus.mda._sink import OmeWritersSink, cameras_per_channel
 
 from ._protocol import PMDAEngine
 from ._thread_relay import mda_listeners_connected
@@ -667,7 +667,7 @@ class MDARunner:
         self._channel_frames: dict[tuple[str, str], int] = {}
         self._n_cameras = 1
         if self._sink is not None and meta and meta.get("image_infos"):
-            cams = camera_channels(sequence, meta)
+            cams = cameras_per_channel(sequence, meta)
             self._n_cameras = len(cams[0]) if cams else 1
             self._channel_frames = {
                 (ch.group, ch.config): len(c)
