@@ -360,36 +360,42 @@ def test_mixed_cameras_skip_event_frames(multicam_core: CMMCorePlus) -> None:
     assert sink.skip.call_args_list == [call(frames=2), call(frames=1)]
 
 
-def test_mixed_cameras_need_camera_in_every_preset(multicam_core: CMMCorePlus) -> None:
-    """Which camera a preset without Core-Camera uses is ambiguous: fail early.
+@pytest.mark.parametrize(
+    "configs",
+    [("Both", "Single", "DAPI"), ("Both", "DAPI"), ("DAPI", "Single")],
+)
+def test_some_presets_setting_core_camera_requires_all(
+    multicam_core: CMMCorePlus, configs: tuple[str, ...]
+) -> None:
+    """If any preset sets Core-Camera, all must: fail before acquiring.
 
-    Without Core-Camera, DAPI keeps whatever camera was selected before it, which
-    yields one frame here (after Single) or two (after Both, at the next timepoint).
+    A preset without one keeps whatever camera the previous channel selected, so
+    its camera (and frame count) is not known in advance.
     """
     core = multicam_core
     _define_camera_presets(core)
     seq = useq.MDASequence(
         channels=[
-            useq.Channel(group="Cams", config="Both"),
-            useq.Channel(group="Cams", config="Single"),
-            "DAPI",
+            useq.Channel(group="Cams", config=c) if c != "DAPI" else "DAPI"
+            for c in configs
         ],
     )
-    with pytest.raises(ValueError, match=r"must then set Core-Camera.*Channel/DAPI"):
+    with pytest.raises(
+        ValueError, match=r"every channel preset must set.*Channel/DAPI"
+    ):
         core.mda.run(seq, output="scratch")
 
 
-def test_preset_without_camera_keeps_it_when_unambiguous(
+def test_no_preset_setting_core_camera_uses_the_start_camera(
     multicam_core: CMMCorePlus,
 ) -> None:
-    """With one frame count for every camera, presets need not set Core-Camera."""
-    core = multicam_core
-    _define_camera_presets(core)
-    seq = useq.MDASequence(channels=[useq.Channel(group="Cams", config="Both"), "DAPI"])
+    """Without any Core-Camera in the presets, every channel uses the start camera."""
+    core = multicam_core  # MultiCam is current
+    seq = useq.MDASequence(channels=["DAPI", "FITC"])
     core.mda.run(seq, output="scratch")
     view = core.mda.get_view()
     assert view is not None
-    assert view.shape[:-2] == (4,)  # DAPI keeps the Multi Camera: 2 + 2 entries
+    assert view.shape[:-2] == (4,)  # 2 channels x 2 cameras
 
 
 @pytest.mark.parametrize("sequenced", [True, False])

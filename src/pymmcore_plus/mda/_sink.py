@@ -226,12 +226,8 @@ def cameras_per_channel(sequence: MDASequence, meta: SummaryMetaV1) -> list[list
     example, `[["Camera1", "Camera2"], ["Camera1"]]` means the first channel uses a
     Multi Camera and the second a single camera.
 
-    If a channel's preset does not explicitly set Core-Camera, the channel is assumed
-    to use the camera selected at the start of the acquisition, after the setup event
-    and the first channel are applied. During acquisition it actually keeps whichever
-    camera the previous channel selected, so the assumption only holds when all
-    cameras yield the same number of frames per event. If they do not, a ValueError
-    is raised, and every channel preset must set Core-Camera.
+    Raises ValueError if some channel presets set Core-Camera and others do not,
+    since the camera of a preset without one depends on the channel before it.
     """
     infos = meta["image_infos"]
     if not infos:
@@ -247,7 +243,7 @@ def cameras_per_channel(sequence: MDASequence, meta: SummaryMetaV1) -> list[list
         return list(info.get("camera_channel_names") or [f"cam{i}" for i in range(n)])
 
     # image_infos[0] is the camera current after setup_sequence applied the first
-    # channel; channels whose preset sets no camera are assumed to keep it.
+    # channel: the one every channel uses when no preset sets Core-Camera.
     current = infos[0]["camera_label"]
     if not sequence.channels:
         return [_names(current)]
@@ -271,19 +267,17 @@ def cameras_per_channel(sequence: MDASequence, meta: SummaryMetaV1) -> list[list
                 None,
             )
         )
-    names = [_names(cam or current) for cam in cameras]
-    if None in cameras and len({len(n) for n in names}) > 1:
+    if None in cameras and any(cam is not None for cam in cameras):
         raise ValueError(
-            "Channels acquire with cameras that yield different numbers of frames "
-            "per event (e.g. a Multi Camera and a single camera). Every channel "
-            "preset must then set Core-Camera, but these do not: "
+            "Some channel presets set Core-Camera, so every channel preset must set "
+            "it, but these do not: "
             + ", ".join(
                 f"{ch.group}/{ch.config}"
                 for ch, cam in zip(sequence.channels, cameras, strict=True)
                 if cam is None
             )
         )
-    return names
+    return [_names(cam or current) for cam in cameras]
 
 
 def _fold_cameras_into_channels(
