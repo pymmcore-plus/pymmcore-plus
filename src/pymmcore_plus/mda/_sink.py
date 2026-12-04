@@ -121,10 +121,10 @@ class OmeWritersSink(SinkProtocol):
         # at most 5 non-position axes (t, c, z, y, x), so instead of a separate camera
         # axis the cameras are folded into the channel axis.
         self._reorder = None
-        channel_cameras = cameras_per_channel(sequence, meta)
-        if any(len(cams) > 1 for cams in channel_cameras):
+        cameras = cameras_per_channel(sequence, meta)
+        if any(len(cams) > 1 for cams in cameras):
             dims, self._reorder = _fold_cameras_into_channels(
-                list(useq_settings["dimensions"]), channel_cameras
+                list(useq_settings["dimensions"]), cameras
             )
             useq_settings = {**useq_settings, "dimensions": dims}
 
