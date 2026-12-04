@@ -80,6 +80,8 @@ class Microscope:
         """
         assigned: dict[Device, Device] = {}
         com_devices = {d.name: d for d in self.available_serial_devices}
+        # a port that is part of the model has the settings in use
+        com_devices.update((d.name, d) for d in self.devices if d.name in com_devices)
         for dev in self.devices:
             # NOTE: one consequence if this structure is that devices
             # later in the list will "claim" the port of devices earlier in the list
@@ -278,13 +280,18 @@ class Microscope:
 
         Simulates what MMCore does upon loading config file.
         """
-
         # apply pre-init props and initialize com ports
         # sort, putting SerialDevices first, then HubDevices, then others
+        # (the type of a port read from a config file is not known yet)
+        ports = self.assigned_com_ports
+
         def _sort_key(d: Device) -> int:
+            if d in ports:
+                return 0
             return {DeviceType.Serial: 0, DeviceType.Hub: 1}.get(d.device_type, 2)
 
-        devs_to_init = sorted((*self.assigned_com_ports, *self.devices), key=_sort_key)
+        # an assigned port may also be in self.devices
+        devs_to_init = sorted(dict.fromkeys((*ports, *self.devices)), key=_sort_key)
 
         for device in devs_to_init:
             # shouldn't happen
