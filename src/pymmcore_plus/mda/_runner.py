@@ -662,17 +662,15 @@ class MDARunner:
 
         meta = self._engine.setup_sequence(sequence)
 
-        # frames per event of each channel (a Multi Camera yields several), so that
-        # skipped events skip the right number of frames in the sink
-        self._channel_frames: dict[tuple[str, str], int] = {}
-        self._n_cameras = 1
+        # the cameras each channel's events acquire with (key None: no channels), so
+        # that skipped events skip the right number of frames in the sink
+        self._cameras_per_channel: dict[tuple[str, str] | None, list[str]] = {}
         if self._sink is not None and meta and meta.get("image_infos"):
             cams = cameras_per_channel(sequence, meta)
-            self._n_cameras = len(cams[0]) if cams else 1
-            self._channel_frames = {
-                (ch.group, ch.config): len(c)
-                for ch, c in zip(sequence.channels, cams, strict=False)
-            }
+            keys: list[tuple[str, str] | None] = [
+                (ch.group, ch.config) for ch in sequence.channels
+            ] or [None]
+            self._cameras_per_channel = dict(zip(keys, cams, strict=True))
 
         if self._sink is not None:
             self._sink.setup(sequence, meta)
@@ -685,10 +683,9 @@ class MDARunner:
         return self._engine
 
     def _frames_per_event(self, event: MDAEvent) -> int:
-        """Number of frames `event` yields: one per camera channel of its camera."""
-        if (ch := event.channel) is not None:
-            return self._channel_frames.get((ch.group, ch.config), self._n_cameras)
-        return self._n_cameras
+        """Frames `event` yields: one per camera of its channel."""
+        key = (event.channel.group, event.channel.config) if event.channel else None
+        return len(self._cameras_per_channel.get(key, [None]))
 
     def _reset_event_timer(self) -> None:
         self._t0 = time.perf_counter()  # reference time, in seconds
