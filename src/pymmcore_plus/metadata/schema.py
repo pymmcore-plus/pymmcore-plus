@@ -249,7 +249,7 @@ class ImageInfo(TypedDict):
     num_camera_adapter_channels: NotRequired[int]
     # name of each of those channels (getCameraChannelName); for a Multi Camera,
     # the physical camera labels. Present whenever num_camera_adapter_channels is.
-    camera_channel_names: NotRequired[tuple[str, ...]]
+    camera_adapter_channel_names: NotRequired[tuple[str, ...]]
 
 
 class StagePosition(TypedDict):

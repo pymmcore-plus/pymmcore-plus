@@ -220,7 +220,10 @@ def test_multicam_channel_names(
     seq = useq.MDASequence(channels=channels)
     meta = multicam_core.mda.engine.setup_sequence(seq)
     assert meta is not None
-    assert meta["image_infos"][0]["camera_channel_names"] == ("Camera", "Camera2")
+    assert meta["image_infos"][0]["camera_adapter_channel_names"] == (
+        "Camera",
+        "Camera2",
+    )
 
     sink = OmeWritersSink.from_output("scratch")
     sink.setup(seq, meta)

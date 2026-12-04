@@ -240,7 +240,9 @@ def cameras_per_channel(sequence: MDASequence, meta: SummaryMetaV1) -> list[list
         n = info.get("num_camera_adapter_channels", 1)
         if n == 1:
             return [label]
-        return list(info.get("camera_channel_names") or [f"cam{i}" for i in range(n)])
+        return list(
+            info.get("camera_adapter_channel_names") or [f"cam{i}" for i in range(n)]
+        )
 
     # image_infos[0] is the camera current after setup_sequence applied the first
     # channel: the one every channel uses when no preset sets Core-Camera.

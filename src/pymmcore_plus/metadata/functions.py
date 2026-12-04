@@ -201,7 +201,7 @@ def image_info(core: CMMCorePlus) -> ImageInfo:
 
     if (n_channels := core.getNumberOfCameraChannels()) > 1:
         info["num_camera_adapter_channels"] = n_channels
-        info["camera_channel_names"] = tuple(
+        info["camera_adapter_channel_names"] = tuple(
             core.getCameraChannelName(i) for i in range(n_channels)
         )
     if (mag_factor := core.getMagnificationFactor()) != 1.0:
