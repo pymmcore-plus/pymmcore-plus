@@ -62,9 +62,9 @@ def yield_date(scope: Microscope) -> Iterable[str]:
 
 
 def iter_devices(scope: Microscope) -> Iterable[str]:
-    for d in scope.assigned_com_ports:
-        yield _serialize(CFGCommand.Device, d.name, d.library, d.adapter_name)
-    for d in scope.devices:
+    # com ports first, to exist by the time a device sets its "Port" property
+    # (an assigned port may also be in scope.devices: MMCore fails to load it twice)
+    for d in dict.fromkeys((*scope.assigned_com_ports, *scope.devices)):
         yield _serialize(CFGCommand.Device, d.name, d.library, d.adapter_name)
 
 
@@ -90,6 +90,8 @@ def iter_pre_init_props(scope: Microscope) -> Iterable[str]:
 
 def iter_com_port_props(scope: Microscope) -> Iterable[str]:
     for dev in scope.assigned_com_ports:
+        if dev in scope.devices:
+            continue  # already written, with the pre-init properties
         for p in dev.properties:
             if p.is_pre_init:
                 yield _serialize(CFGCommand.Property, p.device_name, p.name, p.value)
@@ -140,6 +142,11 @@ ROLES = (
     Keyword.CoreCamera,
     Keyword.CoreShutter,
     Keyword.CoreFocus,
+    Keyword.CoreXYStage,
+    Keyword.CoreAutoFocus,
+    Keyword.CoreSLM,
+    Keyword.CoreGalvo,
+    Keyword.CoreImageProcessor,
     Keyword.CoreAutoShutter,
 )
 

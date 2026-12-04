@@ -44,7 +44,7 @@ STATE_DEVICE_GETTERS: dict[str, DeviceGetter] = {
 }
 STAGE_DEVICE_GETTERS: dict[str, DeviceGetter] = {
     **DEVICE_GETTERS,
-    "labels": CMMCorePlus.getFocusDirection,
+    "focus_direction": CMMCorePlus.getFocusDirection,
 }
 HUB_DEVICE_GETTERS: dict[str, DeviceGetter] = {
     **DEVICE_GETTERS,
@@ -378,6 +378,12 @@ class Device(CoreObject):
                 # that is this hub
                 and hub.library == self.library
                 and hub.adapter_name == self.adapter_name
+                # and not another one like it (if this one was renamed after loading
+                # the available devices, the label is of no device in the model)
+                and (
+                    hub.name == self.name
+                    or not any(model.filter_devices(name=hub.name))
+                )
                 # and has not been loaded into the model
                 and not any(
                     model.filter_devices(
@@ -439,15 +445,19 @@ def get_available_devices(core: CMMCorePlus) -> list[AvailableDevice]:
     # visible after a hub device has been loaded.
     # HACK: this is a bit of a hack, but it's due to the (multiple) ways that
     # hub devices and child devices work in MMCore
-    for hub in core.getLoadedDevicesOfType(DeviceType.Hub):
-        lib_name = core.getDeviceLibrary(hub)
-        hub_dev = library_to_hub.get((lib_name, hub))
+    for hub_label in core.getLoadedDevicesOfType(DeviceType.Hub):
+        lib_name = core.getDeviceLibrary(hub_label)
+        hub_adapter = core.getDeviceName(hub_label)
+        hub_dev = library_to_hub.get((lib_name, hub_adapter))
         if (
-            core.getDeviceInitializationState(hub)
+            core.getDeviceInitializationState(hub_label)
             != DeviceInitializationState.InitializedSuccessfully
         ):
             continue
-        for child in core.getInstalledDevices(hub):
+        if hub_dev is not None:
+            # tell apart identical hubs
+            hub_dev = dataclasses.replace(hub_dev, name=hub_label)
+        for child in core.getInstalledDevices(hub_label):
             dev = AvailableDevice(
                 library=lib_name, adapter_name=child, library_hub=hub_dev
             )
