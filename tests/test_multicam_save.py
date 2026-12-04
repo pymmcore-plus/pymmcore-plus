@@ -520,3 +520,34 @@ def test_multicam_dropped_frames_in_z_sequence(
                 for z in range(n_z)
             ]
             assert got == expected, (t, cam)
+
+
+def test_multicam_channels_unbounded_fallback(multicam_core: CMMCorePlus) -> None:
+    """Without a channel axis in the output, each event's cameras are stored in c.
+
+    `acquire_every > 1` makes ome-writers fall back to unbounded (t, y, x) settings,
+    so every channel's events run along t.
+    """
+    seq = useq.MDASequence(
+        channels=["DAPI", useq.Channel(config="FITC", acquire_every=2)]
+    )
+    multicam_core.mda.run(seq, output="scratch")
+    view = multicam_core.mda.get_view()
+    assert view is not None
+    assert view.shape[:-2] == (2, 2)  # 2 events x 2 cameras
+
+
+def test_unbounded_fallback_rejects_different_camera_counts(
+    multicam_core: CMMCorePlus,
+) -> None:
+    """Without a channel axis, channels must yield the same number of frames."""
+    core = multicam_core
+    _define_camera_presets(core)
+    seq = useq.MDASequence(
+        channels=[
+            useq.Channel(group="Cams", config="Both"),
+            useq.Channel(group="Cams", config="Single", acquire_every=2),
+        ]
+    )
+    with pytest.raises(ValueError, match="different numbers of cameras per channel"):
+        core.mda.run(seq, output="scratch")

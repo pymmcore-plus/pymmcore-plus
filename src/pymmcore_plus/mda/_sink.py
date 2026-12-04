@@ -325,7 +325,14 @@ def _fold_cameras_into_channels(
         insert_at = c_idx
         storage = [*index_dims[:c_idx], folded, *index_dims[c_idx + 1 :]]
     else:
-        (cams,) = channel_cameras
+        # no channel axis: a sequence without channels, or one whose channels
+        # ome-writers could not map (the unbounded fallback, one event per t)
+        cams = channel_cameras[0]
+        if any(len(c) != len(cams) for c in channel_cameras):
+            raise ValueError(
+                "Cannot save channels with different numbers of cameras per channel "
+                "when the sequence has no channel axis in the output."
+            )
         folded = Dimension(
             name="c",
             count=len(cams),
