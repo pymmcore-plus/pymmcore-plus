@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, cast, overload
 
 from platformdirs import user_data_dir
 
-from . import _discovery
+from . import _discovery, _pymmcore
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -400,6 +400,8 @@ def system_info() -> dict[str, str]:
         info["pymmcore-nano"] = getattr(pymmcore_nano, "__version__", "err")
     except ImportError:
         info["pymmcore-nano"] = ""
+    binding = "nanobind" if _pymmcore.NANO else "swig"
+    info["pymmcore-backend"] = f"{_pymmcore.BACKEND} ({binding})"
 
     with suppress(Exception):
         core = pymmcore_plus.CMMCorePlus.instance()
