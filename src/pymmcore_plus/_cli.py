@@ -23,6 +23,7 @@ except ImportError:  # pragma: no cover
     ) from None
 
 import pymmcore_plus
+from pymmcore_plus import _pymmcore
 from pymmcore_plus._build import DEFAULT_PACKAGES, build
 from pymmcore_plus._logger import configure_logging
 from pymmcore_plus._util import USER_DATA_MM_PATH
@@ -34,16 +35,10 @@ PLATFORM = system()
 def _show_version_and_exit(value: bool) -> None:
     if value:
         typer.echo(f"pymmcore-plus v{pymmcore_plus.__version__}")
-        try:
-            import pymmcore_nano as pymmcore
-
-            typer.echo(f"pymmcore-nano v{pymmcore.__version__}")
-        except ImportError:
-            import pymmcore
-
-            typer.echo(f"pymmcore v{pymmcore.__version__}")
-        typer.echo(f"MMCore v{pymmcore.CMMCore().getVersionInfo()}")
-        typer.echo(f"{pymmcore.CMMCore().getAPIVersionInfo()}")
+        binding = "nanobind" if _pymmcore.NANO else "swig"
+        typer.echo(f"{_pymmcore.BACKEND} v{_pymmcore.__version__} ({binding})")
+        typer.echo(f"MMCore v{_pymmcore.CMMCore().getVersionInfo()}")
+        typer.echo(f"{_pymmcore.CMMCore().getAPIVersionInfo()}")
         raise typer.Exit()
 
 
