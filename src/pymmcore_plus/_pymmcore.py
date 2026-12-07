@@ -1,21 +1,34 @@
 """Internal module to choose between pymmcore and pymmcore-nano."""
 
 import re
+from importlib.util import find_spec
 from typing import Literal, NamedTuple
 
 BACKEND: Literal["pymmcore", "pymmcore-nano"]
+
+# pymmcore >=12.5.1.75.1 is built with nanobind (it *is* pymmcore-nano), and
+# declares that with `BINDING`.  Prefer it over `pymmcore_nano`, which is
+# becoming a deprecated shim that re-exports pymmcore.
 try:
+    import pymmcore
+
+    _NANOBIND_PYMMCORE = getattr(pymmcore, "BINDING", "swig") == "nanobind"
+except ImportError:
+    _NANOBIND_PYMMCORE = False
+
+if not _NANOBIND_PYMMCORE and find_spec("pymmcore_nano") is not None:
     from pymmcore_nano import *  # noqa F403
     from pymmcore_nano import __version__ as __version__
 
     BACKEND = "pymmcore-nano"
-    NANO = True
-except ImportError:
+else:
     from pymmcore import *  # noqa F403
     from pymmcore import __version__ as __version__
 
     BACKEND = "pymmcore"
-    NANO = False
+
+# True if the bindings were built with nanobind
+NANO = _NANOBIND_PYMMCORE or BACKEND == "pymmcore-nano"
 
 
 class VersionInfo(NamedTuple):
