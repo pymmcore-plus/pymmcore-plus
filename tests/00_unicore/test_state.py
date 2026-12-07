@@ -455,17 +455,21 @@ def test_property_changed_is_emitted_after_cache_update_and_unlock() -> None:
     signal must see the new values.
     """
     core, wheels = _channel_core()
-    problems: list[tuple[str, str, str]] = []
+    # (device, prop, emitted value, cached value, device locked)
+    seen: list[tuple[str, str, Any, Any, bool]] = []
 
-    def _check(dev: str, prop: str, value: Any) -> None:
-        if str(core.getPropertyFromCache(dev, prop)) != str(value):
-            problems.append(("stale cache", dev, prop))
-        if wheels[dev].locked():
-            problems.append(("device lock held", dev, prop))
+    def _record(dev: str, prop: str, value: Any) -> None:
+        cached = core.getPropertyFromCache(dev, prop)
+        seen.append((dev, prop, value, cached, wheels[dev].locked()))
 
-    core.events.propertyChanged.connect(_check)
+    core.events.propertyChanged.connect(_record)
     core.setConfig("Channel", "DAPI")
-    assert problems == []
+    assert seen == [
+        ("LED", "State", 1, 1, False),
+        ("LED", "Label", "UV", "UV", False),
+        ("Filter", "State", 1, 1, False),
+        ("Filter", "Label", "em520", "em520", False),
+    ]
 
 
 def test_listener_may_set_the_same_device() -> None:
