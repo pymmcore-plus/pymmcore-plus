@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import pytest
 
-from pymmcore_plus import CMMCorePlus, DeviceType, find_micromanager
+from pymmcore_plus import CMMCorePlus, DeviceType, FocusDirection, find_micromanager
 from pymmcore_plus._discovery import discover_mm
 from pymmcore_plus.metadata import summary_metadata
 from pymmcore_plus.model import AvailableDevice, CoreDevice, Device, Microscope
@@ -38,6 +38,37 @@ def test_model_from_core() -> None:
     model2.update_from_core(core)
 
     assert model == model2
+
+
+def test_model_from_core_focus_direction(tmp_path: Path) -> None:
+    core = CMMCorePlus()
+    core.loadSystemConfiguration()
+    core.setFocusDirection("Z", FocusDirection.TowardSample)
+
+    model = Microscope.create_from_core(core)
+    z = model.get_device("Z")
+    assert z.focus_direction is FocusDirection.TowardSample
+    assert z.labels == ()
+
+    model.save(cfg := tmp_path / "out.cfg")
+    assert "FocusDirection,Z,1" in cfg.read_text()
+
+
+def test_model_saves_every_core_role(tmp_path: Path) -> None:
+    """A role set to other than the last-loaded device survives a save/load."""
+    core = CMMCorePlus()
+    core.loadSystemConfiguration()
+    # without a Roles line, MMCore would pick the last loaded XY stage
+    core.loadDevice("XY2", "DemoCamera", "DXYStage")
+    core.initializeDevice("XY2")
+    core.setXYStageDevice("XY")
+
+    Microscope.create_from_core(core).save(cfg := tmp_path / "out.cfg")
+    assert "Property,Core,XYStage,XY" in non_empty_lines(cfg)
+
+    core2 = CMMCorePlus()
+    core2.loadSystemConfiguration(cfg)
+    assert core2.getXYStageDevice() == "XY"
 
 
 def test_model_from_config() -> None:
@@ -113,11 +144,22 @@ def _assert_cfg_matches_core_save(
         r"PixelSizeAngle_dydz,.+,0|PixelSizeOptimalZ_Um,.+,0)"
     )
     core_lines = [x for x in non_empty_lines(core_out) if not pattern.match(x)]
-    # MMCore doesn't write out AutoShutter prefs, but we do
+    # MMCore only writes the Camera, Shutter and Focus roles, but we write them all
+    extra_roles = tuple(
+        f"Property,Core,{role}"
+        for role in (
+            "XYStage",
+            "AutoFocus",
+            "SLM",
+            "Galvo",
+            "ImageProcessor",
+            "AutoShutter",
+        )
+    )
     model_lines = [
         x
         for x in non_empty_lines(model_out)
-        if not x.startswith("Property,Core,AutoShutter") and "1,0,0,0,1,0" not in x
+        if not x.startswith(extra_roles) and "1,0,0,0,1,0" not in x
     ]
     assert core_lines == model_lines
 
@@ -258,29 +300,51 @@ def test_dirty():
 # but has peripherals that are visible only after calling initializeDevice
 # Ti2 is an example of a library that has multiple hubs... are there better ones?
 @pytest.mark.parametrize(
-    "lib, hub", [("SequenceTester", "THub"), ("NikonTi2", "Ti2-E__0")]
+    "lib, hub_adapter", [("SequenceTester", "THub"), ("NikonTi2", "Ti2-E__0")]
 )
-def test_hubs(lib: str, hub: str) -> None:
+def test_hubs_with_custom_label(lib: str, hub_adapter: str) -> None:
     """Make sure that calling load_available_devices() on a model after loading
-    a hub device will find all peripherals when using dev.available_peripherals."""
+    a hub device under a custom label will find all peripherals when using
+    dev.available_peripherals."""
     core = CMMCorePlus()
     model = Microscope()
+    hub_label = "RenamedHub"
 
     try:
-        core.loadDevice(hub, lib, hub)
+        core.loadDevice(hub_label, lib, hub_adapter)
     except Exception:
-        pytest.xfail(reason=f"{lib}, {hub} Not Available")
+        pytest.xfail(reason=f"{lib}, {hub_adapter} Not Available")
         return
 
-    core.initializeDevice(hub)
+    core.initializeDevice(hub_label)
 
     # successful closing of the dialog will have loaded and initialized the device.
-    dev = Device.create_from_core(core, name=hub)
+    dev = Device.create_from_core(core, name=hub_label)
 
     model.load_available_devices(core)
     assert model.available_devices
     peripherals = list(dev.available_peripherals(model))
     assert peripherals
+
+
+def test_peripherals_of_identical_hubs() -> None:
+    """Each hub offers its own peripherals, also after being renamed."""
+    core = CMMCorePlus()
+    for label in ("Hub1", "Hub2"):
+        core.loadDevice(label, "DemoCamera", "DHub")
+        core.initializeDevice(label)
+    model = Microscope.create_from_core(core)
+
+    def peripherals(label: str) -> list[str]:
+        hub = model.get_device(label)
+        return [dev.adapter_name for dev in hub.available_peripherals(model)]
+
+    for label in ("Hub1", "Hub2"):
+        assert peripherals(label) == list(core.getInstalledDevices(label))
+
+    # its label in `model.available_devices` is still the old one
+    model.get_device("Hub1").name = "Hub3"
+    assert peripherals("Hub3") == list(core.getInstalledDevices("Hub1"))
 
 
 @pytest.fixture
