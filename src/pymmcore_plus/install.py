@@ -1,15 +1,15 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
-import re
 import shutil
-import ssl
 import subprocess
 import sys
 import tempfile
 import zipfile
 from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from platform import machine, system
@@ -20,6 +20,7 @@ from urllib.request import urlopen, urlretrieve
 import typer
 
 from pymmcore_plus import _pymmcore
+from pymmcore_plus._discovery import NIGHTLY_INSTALL_PREFIX
 from pymmcore_plus._util import USER_DATA_MM_PATH
 
 if TYPE_CHECKING:
@@ -63,9 +64,7 @@ except ImportError:  # pragma: no cover
 
 PLATFORM = system()
 MACH = machine()
-BASE_URL = "https://download.micro-manager.org"
-plat = {"Darwin": "Mac", "Windows": "Windows", "Linux": "Linux"}.get(PLATFORM)
-DOWNLOADS_URL = f"{BASE_URL}/nightly/2.0/{plat}/"
+DEFAULT_BASE_URL = "https://download.micro-manager.org"
 TEST_ADAPTERS_REPO = "micro-manager/mm-test-adapters"
 PYMMCORE_DIV = _pymmcore.version_info.device_interface
 
@@ -95,14 +94,78 @@ INTERFACES: dict[int, str] = {
 }
 
 
-def _get_download_name(url: str) -> str:
-    """Return the name of the file to be downloaded from `url`."""
-    with urlopen(url) as tmp:
-        content: str = tmp.headers.get("Content-Disposition")
-        for part in content.split(";"):
-            if "filename=" in part:
-                return part.split("=")[1].strip('"')
-    return ""
+@dataclass(frozen=True)
+class _NightlyBuild:
+    id: str
+    date: str
+    filename: str
+    url: str
+    size: int
+    md5: str | None
+
+
+def _base_url() -> str:
+    """Return the download server URL (scheme and host), without trailing slash."""
+    return os.environ.get("PYMM_DOWNLOAD_BASE_URL", DEFAULT_BASE_URL).rstrip("/")
+
+
+def _nightly_platform() -> str | None:
+    """Return the download server's platform name for this machine, if supported."""
+    if PLATFORM == "Darwin":
+        return "macos-arm64" if MACH == "arm64" else "macos-x64"
+    if PLATFORM == "Windows":
+        return "windows-x64"
+    return None
+
+
+def _nightly_index_url(platform: str) -> str:
+    return f"{_base_url()}/micro-manager/nightly/{platform}/index.json"
+
+
+@cache
+def _nightly_builds(platform: str) -> tuple[_NightlyBuild, ...]:
+    """Return the nightly builds available for `platform`, newest first."""
+    with urlopen(_nightly_index_url(platform)) as resp:
+        entries = json.loads(resp.read().decode("utf-8"))["builds"]
+
+    default_prefix = f"{DEFAULT_BASE_URL}/"
+    prefix = f"{_base_url()}/"
+    builds = []
+    for entry in entries:
+        url: str = entry["url"]
+        if url.startswith(default_prefix):
+            url = prefix + url.removeprefix(default_prefix)
+        builds.append(
+            _NightlyBuild(
+                id=entry["id"],
+                date=entry["date"],
+                filename=entry["filename"],
+                url=url,
+                size=entry["size"],
+                md5=entry.get("md5"),
+            )
+        )
+    return tuple(builds)
+
+
+def _verify_download(path: Path, build: _NightlyBuild) -> None:
+    """Raise RuntimeError if `path` doesn't match the size and md5 of `build`."""
+    size = path.stat().st_size
+    if size != build.size:
+        raise RuntimeError(
+            f"Downloaded {build.filename} has size {size} bytes; "
+            f"expected {build.size} bytes"
+        )
+    if build.md5 is not None:
+        md5 = hashlib.md5(usedforsecurity=False)
+        with open(path, "rb") as f:
+            while chunk := f.read(1 << 20):
+                md5.update(chunk)
+        if md5.hexdigest() != build.md5.lower():
+            raise RuntimeError(
+                f"Downloaded {build.filename} has MD5 {md5.hexdigest()}; "
+                f"expected {build.md5}"
+            )
 
 
 def _get_spinner(log_msg: _MsgLogger) -> Callable[[str], AbstractContextManager]:
@@ -125,8 +188,8 @@ def _win_install(exe: Path, dest: Path, log_msg: _MsgLogger) -> None:
         subprocess.run(cmd, check=True)
 
 
-def _mac_install(dmg: Path, dest: Path, log_msg: _MsgLogger) -> None:
-    """Install Micro-Manager `dmg` to `dest`."""
+def _mac_install(dmg: Path, install_path: Path, log_msg: _MsgLogger) -> None:
+    """Install the Micro-Manager folder in `dmg` as `install_path`."""
     # with progress bar, mount dmg
     spinner = _get_spinner(log_msg)
     with spinner(f"Mounting {dmg.name} ..."):
@@ -146,7 +209,7 @@ def _mac_install(dmg: Path, dest: Path, log_msg: _MsgLogger) -> None:
 
     try:
         # with progress bar, mount dmg
-        with spinner(f"Installing to {str(dest)!r} ..."):
+        with spinner(f"Installing to {str(install_path)!r} ..."):
             try:
                 src = next(Path(volume).glob("Micro-Manager*"))
             except StopIteration:  # pragma: no cover
@@ -157,7 +220,6 @@ def _mac_install(dmg: Path, dest: Path, log_msg: _MsgLogger) -> None:
                     "bold red",
                 )
                 sys.exit(1)
-            install_path = dest / src.name
             shutil.copytree(src, install_path, dirs_exist_ok=True)
     finally:
         subprocess.run(
@@ -178,25 +240,18 @@ def _mac_install(dmg: Path, dest: Path, log_msg: _MsgLogger) -> None:
 
 @cache
 def available_versions() -> dict[str, str]:
-    """Return a map of version -> url available for download.
+    """Return a map of version -> url available for download, newest first.
 
     Returns a dict like:
     {
-        '20220906': 'https://download.micro-manager.org/nightly/2.0/Mac/Micro-Manager-2.0.1-20220906.dmg',
-        '20220901': 'https://download.micro-manager.org/nightly/2.0/Mac/Micro-Manager-2.0.1-20220901.dmg',
-        '20220823': 'https://download.micro-manager.org/nightly/2.0/Mac/Micro-Manager-2.0.1-20220823.dmg',
+        '20261207': 'https://download.micro-manager.org/micro-manager/nightly/macos-x64/Micro-Manager-x64-nightly20261207.dmg',
+        '20261206': 'https://download.micro-manager.org/micro-manager/nightly/macos-x64/Micro-Manager-x64-nightly20261206.dmg',
+        '20261205': 'https://download.micro-manager.org/micro-manager/nightly/macos-x64/Micro-Manager-x64-nightly20261205.dmg',
     }
     """
-    with urlopen(DOWNLOADS_URL) as resp:
-        html = resp.read().decode("utf-8")
-
-    all_links = re.findall(r'href="([^"]+)"', html)
-    delim = "_" if PLATFORM == "Windows" else "-"
-    return {
-        ref.rsplit(delim, 1)[-1].split(".")[0]: BASE_URL + ref
-        for ref in all_links
-        if ref != "/" and "32bit" not in ref
-    }
+    if (platform := _nightly_platform()) is None:
+        return {}
+    return {b.id: b.url for b in _nightly_builds(platform)}
 
 
 @cache
@@ -343,10 +398,6 @@ def _test_dev_install(
 
 def _download_url(url: str, output_path: Path, show_progress: bool = True) -> None:
     """Download `url` to `output_path` with a nice progress bar."""
-    ctx = ssl.create_default_context()
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
-
     if show_progress and progress is not None:
         pbar = progress.Progress(
             progress.BarColumn(bar_width=None),
@@ -384,10 +435,11 @@ def install(
         Where to install Micro-Manager, by default will install to a pymmcore-plus
         folder in the user's data directory: `appdirs.user_data_dir()`.
     release : str, optional
-        Which release to install, by default "latest". Should be a date in the form
-        YYYYMMDD, "latest" to install the latest nightly release, or "latest-compatible"
-        to install the latest nightly release that is compatible with the
-        device interface version of the current pymmcore version.
+        Which release to install, by default "latest-compatible". Should be a date
+        in the form YYYYMMDD, "latest" to install the latest nightly release, or
+        "latest-compatible" to install the latest nightly release that is
+        compatible with the device interface version of the current pymmcore
+        version.
     log_msg : _MsgLogger, optional
         Callback to log messages, must have signature:
         `def logger(text: str, color: str = "", emoji: str = ""): ...`
@@ -399,11 +451,19 @@ def install(
         _test_dev_install(dest=dest, release=release)
         return
 
-    if PLATFORM not in ("Darwin", "Windows") or (
-        PLATFORM == "Darwin" and MACH == "arm64"
-    ):
+    if (platform := _nightly_platform()) is None:
         log_msg(
             f"Unsupported platform/architecture for nightly build: {PLATFORM}/{MACH}\n"
+            "   (Downloading just test adapters) ...",
+            "bold magenta",
+            ":exclamation:",
+        )
+        _test_dev_install(dest=dest, release=release)
+        return
+
+    if not (builds := _nightly_builds(platform)):
+        log_msg(
+            f"No Micro-Manager nightly builds available for {platform}\n"
             "   (Downloading just test adapters) ...",
             "bold magenta",
             ":exclamation:",
@@ -420,55 +480,45 @@ def install(
         if PYMMCORE_DIV == max(INTERFACES.keys()) or next_div_date is None:
             release = "latest"
         else:  # pragma: no cover
-            # otherwise, find the date of the release in available_versions() that
-            # is less than the next_div date.
-            available = available_versions()
+            # otherwise, find the newest build dated before the next_div date.
             release = max(
-                (date for date in available if date < next_div_date),
+                (b.id for b in builds if b.id < next_div_date),
                 default="unavailable",
             )
             if release == "unavailable":
                 # fallback to latest if no compatible versions found
                 raise ValueError(
                     "Unable to find a compatible release for device interface"
-                    f"{PYMMCORE_DIV} at {DOWNLOADS_URL} "
+                    f"{PYMMCORE_DIV} at {_nightly_index_url(platform)} "
                 )
 
     if release == "latest":
-        plat = {
-            "Darwin": "macos/Micro-Manager-x86_64-latest.dmg",
-            "Windows": "windows/MMSetup_x64_latest.exe",
-        }[PLATFORM]
-        url = f"{BASE_URL}/latest/{plat}"
+        build = builds[0]
     else:
-        available = available_versions()
-        if release not in available:
+        try:
+            build = next(b for b in builds if b.id == release)
+        except StopIteration:
             n = 15
-            avail = ", ".join(list(available)[:n]) + " ..."
+            avail = ", ".join(b.id for b in builds[:n]) + " ..."
             raise typer.BadParameter(
                 f"Release {release!r} not found. Last {n} releases:\n{avail}"
-            )
-        url = available[release]
+            ) from None
 
     with tempfile.TemporaryDirectory() as tmpdir:
-        # download
-        installer = Path(tmpdir) / url.split("/")[-1]
-        log_msg(f"Downloading {url} ...", "bold blue")
+        installer = Path(tmpdir) / build.filename
+        log_msg(f"Downloading {build.url} ...", "bold blue")
         show_progress = log_msg is _pretty_print
-        _download_url(url=url, output_path=installer, show_progress=show_progress)
+        _download_url(url=build.url, output_path=installer, show_progress=show_progress)
+        _verify_download(installer, build)
 
-        # install
         dest = Path(dest).expanduser().resolve()
+        install_path = dest / f"{NIGHTLY_INSTALL_PREFIX}{build.id}"
         if PLATFORM == "Darwin":
-            _mac_install(installer, dest, log_msg)
+            _mac_install(installer, install_path, log_msg)
         elif PLATFORM == "Windows":
-            # for windows, we need to know the latest version
-            filename = _get_download_name(url)
-            filename = filename.replace("MMSetup_64bit", "Micro-Manager")
-            filename = filename.replace(".exe", "")
-            _win_install(installer, dest / filename, log_msg)
+            _win_install(installer, install_path, log_msg)
 
-    log_msg(f"Installed to {str(dest)!r}", "bold green", ":sparkles:")
+    log_msg(f"Installed to {str(install_path)!r}", "bold green", ":sparkles:")
 
 
 if __name__ == "__main__":
