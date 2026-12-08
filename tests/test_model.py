@@ -190,6 +190,32 @@ def test_model_saves_pixel_size_angles(tmp_path: Path) -> None:
     assert core.getPixelSizeOptimalZUm("Res10x") == 2.5
 
 
+def test_model_reads_pixel_size_angles(tmp_path: Path) -> None:
+    core = CMMCorePlus()
+    if not hasattr(core, "setPixelSizedxdz"):
+        pytest.skip("not in this version of MMCore")
+    core.loadSystemConfiguration()
+    core.setPixelSizedxdz("Res10x", 0.25)
+    core.setPixelSizedydz("Res10x", 0.5)
+    core.setPixelSizeOptimalZUm("Res10x", 2.5)
+    cfg = tmp_path / "core.cfg"
+    core.saveSystemConfiguration(str(cfg))
+
+    from_file = Microscope()
+    from_file.load_config(cfg)
+    for scope in (Microscope.create_from_core(core), from_file):
+        preset = scope.pixel_size_group.presets["Res10x"]
+        assert preset.angle_dxdz == 0.25
+        assert preset.angle_dydz == 0.5
+        assert preset.optimalz_um == 2.5
+
+    core.loadSystemConfiguration()
+    from_file.pixel_size_group.apply_to_core(core, then_update=False)
+    assert core.getPixelSizedxdz("Res10x") == 0.25
+    assert core.getPixelSizedydz("Res10x") == 0.5
+    assert core.getPixelSizeOptimalZUm("Res10x") == 2.5
+
+
 def test_model_save_like_core2(tmp_path: Path) -> None:
     core = CMMCorePlus()
     scope = Microscope.create_from_core(core)

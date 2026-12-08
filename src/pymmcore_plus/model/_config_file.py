@@ -333,6 +333,18 @@ def _exec_PixelSizeAffine(scope: Microscope, args: Sequence[str]) -> None:
         ) from exc
 
 
+def _pixel_size_float_executor(attr: str) -> Executor:
+    def _exec(scope: Microscope, args: Sequence[str]) -> None:
+        preset_name, value = args
+        try:
+            preset = scope.pixel_size_group.presets[preset_name]
+        except KeyError:
+            raise ValueError(f"Pixel size preset {preset_name!r} not found") from None
+        setattr(preset, attr, float(value))
+
+    return _exec
+
+
 def _exec_ParentID(scope: Microscope, args: Sequence[str]) -> None:
     device_name, parent_label = args
     dev = next(iter(scope.filter_devices(name=device_name)))
@@ -382,6 +394,16 @@ COMMAND_EXECUTORS: dict[CFGCommand, tuple[Executor, set[int]]] = {
     CFGCommand.ParentID: (_exec_ParentID, {3}),
     CFGCommand.FocusDirection: (_exec_FocusDirection, {3}),
 }
+for _cmd, _attr in (
+    ("PixelSize_dxdz", "angle_dxdz"),
+    ("PixelSize_dydz", "angle_dydz"),
+    ("PixelSize_OptimalZUm", "optimalz_um"),
+):
+    if hasattr(CFGCommand, _cmd):  # MMCore >= 11.5
+        COMMAND_EXECUTORS[getattr(CFGCommand, _cmd)] = (
+            _pixel_size_float_executor(_attr),
+            {3},
+        )
 
 # Commands that should raise when fail
 SHOULD_RAISE = {CFGCommand.Device, CFGCommand.Property}
