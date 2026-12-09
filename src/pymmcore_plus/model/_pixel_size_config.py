@@ -82,6 +82,7 @@ class PixelSizeGroup(ConfigGroup):
                     pixel_size_um=core.getPixelSizeUmByID(preset),
                     affine=tuple(float(x) for x in core.getPixelSizeAffineByID(preset)),  # type: ignore[arg-type]
                     settings=[Setting(*d) for d in core.getPixelSizeConfigData(preset)],
+                    **_angles_and_optimal_z(core, preset),
                 )
                 for preset in core.getAvailablePixelSizeConfigs()
             }
@@ -101,6 +102,20 @@ class PixelSizeGroup(ConfigGroup):
                 core.definePixelSizeConfig(config_name, dev, prop, val)
             core.setPixelSizeUm(config_name, preset.pixel_size_um)
             core.setPixelSizeAffine(config_name, preset.affine)
+            if hasattr(core, "setPixelSizedxdz"):  # MMCore >= 11.5
+                core.setPixelSizedxdz(config_name, preset.angle_dxdz)
+                core.setPixelSizedydz(config_name, preset.angle_dydz)
+                core.setPixelSizeOptimalZUm(config_name, preset.optimalz_um)
 
         if then_update:
             self.update_from_core(core)  # pragma: no cover
+
+
+def _angles_and_optimal_z(core: CMMCorePlus, preset: str) -> dict[str, float]:
+    if not hasattr(core, "getPixelSizedxdz"):  # before MMCore 11.5
+        return {}
+    return {
+        "angle_dxdz": core.getPixelSizedxdz(preset),
+        "angle_dydz": core.getPixelSizedydz(preset),
+        "optimalz_um": core.getPixelSizeOptimalZUm(preset),
+    }

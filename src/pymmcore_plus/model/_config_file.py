@@ -169,9 +169,9 @@ def iter_pixel_size_presets(scope: Microscope) -> Iterable[str]:
         yield _serialize(CFGCommand.PixelSize_um, p.name, p.pixel_size_um)
         if p.affine != DEFAULT_AFFINE:
             yield _serialize(CFGCommand.PixelSizeAffine, p.name, *p.affine)
-        if p.angle_dxdz and (cmd := getattr(CFGCommand, "PixelSizeAngleDxdz", None)):
+        if p.angle_dxdz and (cmd := getattr(CFGCommand, "PixelSize_dxdz", None)):
             yield _serialize(cmd, p.name, p.angle_dxdz)
-        if p.angle_dydz and (cmd := getattr(CFGCommand, "PixelSizeAngleDydz", None)):
+        if p.angle_dydz and (cmd := getattr(CFGCommand, "PixelSize_dydz", None)):
             yield _serialize(cmd, p.name, p.angle_dydz)
         if p.optimalz_um and (cmd := getattr(CFGCommand, "PixelSize_OptimalZUm", None)):
             yield _serialize(cmd, p.name, p.optimalz_um)
@@ -333,6 +333,18 @@ def _exec_PixelSizeAffine(scope: Microscope, args: Sequence[str]) -> None:
         ) from exc
 
 
+def _pixel_size_float_executor(attr: str) -> Executor:
+    def _exec(scope: Microscope, args: Sequence[str]) -> None:
+        preset_name, value = args
+        try:
+            preset = scope.pixel_size_group.presets[preset_name]
+        except KeyError:
+            raise ValueError(f"Pixel size preset {preset_name!r} not found") from None
+        setattr(preset, attr, float(value))
+
+    return _exec
+
+
 def _exec_ParentID(scope: Microscope, args: Sequence[str]) -> None:
     device_name, parent_label = args
     dev = next(iter(scope.filter_devices(name=device_name)))
@@ -382,6 +394,16 @@ COMMAND_EXECUTORS: dict[CFGCommand, tuple[Executor, set[int]]] = {
     CFGCommand.ParentID: (_exec_ParentID, {3}),
     CFGCommand.FocusDirection: (_exec_FocusDirection, {3}),
 }
+for _cmd, _attr in (
+    ("PixelSize_dxdz", "angle_dxdz"),
+    ("PixelSize_dydz", "angle_dydz"),
+    ("PixelSize_OptimalZUm", "optimalz_um"),
+):
+    if hasattr(CFGCommand, _cmd):  # MMCore >= 11.5
+        COMMAND_EXECUTORS[getattr(CFGCommand, _cmd)] = (
+            _pixel_size_float_executor(_attr),
+            {3},
+        )
 
 # Commands that should raise when fail
 SHOULD_RAISE = {CFGCommand.Device, CFGCommand.Property}
