@@ -30,6 +30,12 @@ PYMMCORE_PLUS_PATH = Path(__file__).parent.parent
 
 PYMMCORE_DIV = _pymmcore.version_info.device_interface
 
+NIGHTLY_INSTALL_PREFIX = "Micro-Manager-nightly"
+# Nightly install folder names used by pymmcore-plus before the switch to
+# NIGHTLY_INSTALL_PREFIX: Micro-Manager_2.0.3_YYYYMMDD (Windows),
+# Micro-Manager-2.0.3-YYYYMMDD (macOS).
+_OLD_NIGHTLY_INSTALL_NAME = re.compile(r"Micro-Manager([-_])2\.0\.\d+\1(\d{8})")
+
 
 @dataclass
 class DiscoveredMM:
@@ -92,9 +98,18 @@ def _current_mm() -> Iterator[DiscoveredMM]:
             CURRENT_MM_PATH.unlink(missing_ok=True)
 
 
+def _installed_mm_sort_key(path: Path) -> tuple[str, str]:
+    """Sort key placing old- and new-style nightly installs in date order."""
+    name = path.name
+    if m := _OLD_NIGHTLY_INSTALL_NAME.fullmatch(name):
+        return f"{NIGHTLY_INSTALL_PREFIX}{m.group(2)}", name
+    return name, name
+
+
 def _mmcore_installed_mm(glob: str = "Micro-Manager*") -> Iterator[DiscoveredMM]:
     """Discover Micro-Manager installations in the pymmcore-plus user data directory."""
-    for path in sorted(USER_DATA_MM_PATH.glob(glob), reverse=True):
+    paths = USER_DATA_MM_PATH.glob(glob)
+    for path in sorted(paths, key=_installed_mm_sort_key, reverse=True):
         if path.is_dir():
             yield DiscoveredMM(path=path)
 

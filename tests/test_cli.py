@@ -75,8 +75,11 @@ def _mock_run(dest: Path) -> Callable:
         if args[0][0] == "sudo":
             return subprocess.CompletedProcess(args[0], 0, b"", "")
         if args[0][0].endswith(".exe"):
-            (dest / "Micro-Manager-2.0.0").mkdir(parents=True)
-            (dest / "Micro-Manager-2.0.0" / "ImageJ.app").touch()
+            install_dir = Path(
+                next(a for a in args[0] if a.startswith("/DIR=")).removeprefix("/DIR=")
+            )
+            install_dir.mkdir(parents=True)
+            (install_dir / "ImageJ.app").touch()
             return subprocess.CompletedProcess(args[0], 0, b"", "")
         return subrun(*args, **kwargs)
 
@@ -87,22 +90,25 @@ def _mock_run(dest: Path) -> Callable:
 def test_install_app(tmp_path: Path) -> None:
     patch_download = patch.object(install, "urlretrieve", wraps=_mock_urlretrieve)
     patch_run = patch.object(subprocess, "run", _mock_run(tmp_path))
+    patch_verify = patch.object(install, "_verify_download")
 
-    with patch_download as mock_dl, patch_run:
+    with patch_download as mock_dl, patch_run, patch_verify:
         result = runner.invoke(app, ["install", "--dest", str(tmp_path)])
-    mock_dl.assert_called_once()
-    assert (tmp_path / "Micro-Manager-2.0.0" / "ImageJ.app").exists()
     assert result.exit_code == 0
+    mock_dl.assert_called_once()
+    (installed,) = tmp_path.glob("Micro-Manager-nightly*")
+    assert (installed / "ImageJ.app").exists()
 
 
 @skipif_no_nightly_available
 def test_basic_install(tmp_path: Path) -> None:
     patch_download = patch.object(install, "urlretrieve", _mock_urlretrieve)
     patch_run = patch.object(subprocess, "run", _mock_run(tmp_path))
+    patch_verify = patch.object(install, "_verify_download")
     # test calling install.install() with a simple message logger
     mock = Mock()
-    with patch_download, patch_run:
-        install.install(log_msg=mock)
+    with patch_download, patch_run, patch_verify:
+        install.install(dest=tmp_path, log_msg=mock)
     assert mock.call_args_list[0][0][0].startswith("Downloading")
     assert mock.call_args_list[-1][0][0].startswith("Installed")
 
