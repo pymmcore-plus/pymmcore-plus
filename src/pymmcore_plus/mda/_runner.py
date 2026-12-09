@@ -18,7 +18,7 @@ from useq import MDASequence
 
 from pymmcore_plus._logger import exceptions_logged, logger
 from pymmcore_plus.mda._generator_sequence import GeneratorMDASequence
-from pymmcore_plus.mda._sink import OmeWritersSink
+from pymmcore_plus.mda._sink import OmeWritersSink, cameras_per_channel
 
 from ._protocol import PMDAEngine
 from ._thread_relay import mda_listeners_connected
@@ -557,7 +557,7 @@ class MDARunner:
             except SkipEvent as exc:
                 logger.info("%s", exc)
                 if _skip is not None and exc.num_frames > 0:
-                    _skip(frames=exc.num_frames * self._n_cameras)
+                    _skip(frames=exc.num_frames * self._frames_per_event(event))
                 teardown_event(event)
             else:
                 try:
@@ -662,10 +662,15 @@ class MDARunner:
 
         meta = self._engine.setup_sequence(sequence)
 
-        # extract camera multiplier for sink skip accounting
-        self._n_cameras = 1
-        if meta and (infos := meta.get("image_infos")):
-            self._n_cameras = infos[0].get("num_camera_adapter_channels", 1)
+        # the cameras each channel's events acquire with (key None: no channels), so
+        # that skipped events skip the right number of frames in the sink
+        self._cameras_per_channel: dict[tuple[str, str] | None, list[str]] = {}
+        if self._sink is not None and meta and meta.get("image_infos"):
+            cams = cameras_per_channel(sequence, meta)
+            keys: list[tuple[str, str] | None] = [
+                (ch.group, ch.config) for ch in sequence.channels
+            ] or [None]
+            self._cameras_per_channel = dict(zip(keys, cams, strict=True))
 
         if self._sink is not None:
             self._sink.setup(sequence, meta)
@@ -676,6 +681,11 @@ class MDARunner:
         self._signals.sequenceStarted.emit(sequence, meta or {})
         logger.info("MDA Started: %s", sequence)
         return self._engine
+
+    def _frames_per_event(self, event: MDAEvent) -> int:
+        """Frames `event` yields: one per camera of its channel."""
+        key = (event.channel.group, event.channel.config) if event.channel else None
+        return len(self._cameras_per_channel.get(key, [None]))
 
     def _reset_event_timer(self) -> None:
         self._t0 = time.perf_counter()  # reference time, in seconds
