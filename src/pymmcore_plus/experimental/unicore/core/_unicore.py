@@ -2360,10 +2360,10 @@ class UniMMCore(CMMCorePlus):
     # Applying configurations
     # -------------------------------------------------------------------------
 
-    def setConfig(self, groupName: str, configName: str) -> None:
+    def _do_set_config(self, groupName: str, configName: str) -> None:
         # Apply C++ device settings via super() - this handles validation,
         # error retry logic, and state cache updates for C++ devices
-        super().setConfig(groupName, configName)
+        super()._do_set_config(groupName, configName)
 
         # Now apply Python device settings from our storage
         py_group = self._py_config_groups.get(groupName, {})
