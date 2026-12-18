@@ -804,12 +804,17 @@ class CMMCorePlus(pymmcore.CMMCore):
 
         **Why Override?** The native `onConfigGroupChanged` callback is not always
         called whenever `CMMCore.setConfig` has been called. We override here to emit
-        a `configSet` event whenever `setConfig` is called.
+        a `configSet` event after the configuration is fully applied, and only on
+        success.
         See <https://github.com/micro-manager/mmCoreAndDevices/issues/25> for details.
         """
-        super().setConfig(groupName, configName)
-        self.events.configSet.emit(groupName, configName)
+        self._do_set_config(groupName, configName)
         self._last_config = (groupName, configName)
+        self.events.configSet.emit(groupName, configName)
+
+    # here for ease of overriding in Unicore
+    def _do_set_config(self, groupName: str, configName: str) -> None:
+        super().setConfig(groupName, configName)
 
     # NEW methods
 
