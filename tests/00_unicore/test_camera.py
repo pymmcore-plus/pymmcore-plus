@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 import time
 from typing import TYPE_CHECKING
 
@@ -444,3 +445,89 @@ def test_set_camera_device_via_set_property():
     core.setProperty("Core", "Camera", DEV)
 
     assert core.getCameraDevice() == DEV
+
+
+def test_set_exposure_emits_exposure_changed() -> None:
+    """UniMMCore.setExposure emits exposureChanged once after updating cache."""
+    core = UniMMCore()
+    cam = MyCamera()
+    core.loadPyDevice(DEV, cam)
+    core.initializeDevice(DEV)
+    core.setCameraDevice(DEV)
+
+    seen: list[tuple[str, float, float, bool]] = []
+
+    def _on_exposure(label: str, exp: float) -> None:
+        cached = float(core.getPropertyFromCache(label, Keyword.Exposure))
+        seen.append((label, exp, cached, cam.locked()))
+
+    core.events.exposureChanged.connect(_on_exposure)
+    core.setExposure(100.0)
+    assert seen == [(DEV, 100.0, 100.0, False)]
+
+    seen.clear()
+    core.setExposure(DEV, 25.5)
+    assert seen == [(DEV, 25.5, 25.5, False)]
+
+
+def test_set_exposure_reentrant_sequence_restart() -> None:
+    """Restarting a continuous sequence on exposureChanged must not deadlock."""
+    core = UniMMCore()
+    cam = MyCamera()
+    core.loadPyDevice(DEV, cam)
+    core.initializeDevice(DEV)
+    core.setCameraDevice(DEV)
+
+    core.startContinuousSequenceAcquisition()
+    assert core.isSequenceRunning()
+
+    restarted = threading.Event()
+    errors: list[Exception] = []
+
+    def _on_exposure(label: str, exp: float) -> None:
+        try:
+            assert not cam.locked()
+            assert core.getExposure(label) == exp
+            core.stopSequenceAcquisition()
+            core.startContinuousSequenceAcquisition()
+            restarted.set()
+        except Exception as exc:
+            errors.append(exc)
+
+    core.events.exposureChanged.connect(_on_exposure)
+
+    thread = threading.Thread(target=core.setExposure, args=(25.0,), daemon=True)
+    thread.start()
+    thread.join(timeout=2.0)
+
+    try:
+        assert not thread.is_alive(), "deadlocked in exposureChanged listener"
+        assert not errors, errors
+        assert restarted.is_set()
+        assert core.isSequenceRunning()
+        assert core.getExposure() == 25.0
+    finally:
+        if core.isSequenceRunning():
+            core.stopSequenceAcquisition()
+
+
+def test_set_exposure_not_dropped_by_concurrent_emit() -> None:
+    """An overlapping exposureChanged emit during set_exposure must not drop ours."""
+
+    class OverlappingEmitCamera(MyCamera):
+        def set_exposure(self, exposure: float) -> None:
+            # Simulate an unrelated/earlier exposureChanged arriving mid-call.
+            self.core.events.exposureChanged.emit(self.get_label(), 10.0)
+            super().set_exposure(exposure)
+
+    core = UniMMCore()
+    core.loadPyDevice(DEV, OverlappingEmitCamera())
+    core.initializeDevice(DEV)
+    core.setCameraDevice(DEV)
+
+    seen: list[tuple[str, float]] = []
+    core.events.exposureChanged.connect(lambda lbl, exp: seen.append((lbl, exp)))
+
+    core.setExposure(50.0)
+    assert seen[-1] == (DEV, 50.0)
+    assert core.getExposure() == 50.0

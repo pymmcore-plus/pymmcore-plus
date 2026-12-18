@@ -1640,8 +1640,15 @@ class UniMMCore(CMMCorePlus):
         label, args = _ensure_label(args, min_args=2, getter=self.getCameraDevice)
         if (cam := self._py_camera(label)) is None:  # pragma: no cover
             return super().setExposure(label, *args)
+
         with cam:
             cam.set_exposure(*args)
+            exposure = float(cam.get_exposure())
+            self._state_cache[(label, KW.Exposure)] = exposure
+
+        # Emit after the device lock is released so listeners can safely re-enter
+        # (e.g. stopping/restarting sequence acquisition).
+        self.events.exposureChanged.emit(label, exposure)
 
     def _do_set_roi(self, label: str, x: int, y: int, width: int, height: int) -> None:
         if (cam := self._py_camera(label)) is not None:

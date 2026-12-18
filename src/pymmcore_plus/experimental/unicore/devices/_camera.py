@@ -28,7 +28,12 @@ class CameraDevice(Device):
 
     @abstractmethod
     def set_exposure(self, exposure: float) -> None:
-        """Set the exposure time in milliseconds."""
+        """Set the exposure time in milliseconds.
+
+        Do not emit ``exposureChanged`` from inside this method: ``UniMMCore``
+        emits it after releasing the device lock so re-entrant listeners cannot
+        deadlock.
+        """
         ...
 
     @abstractmethod
