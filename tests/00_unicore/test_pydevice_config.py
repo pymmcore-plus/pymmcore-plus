@@ -247,3 +247,111 @@ def test_save_without_py_prefix(mixed_cfg_path: Path, tmp_path: Path) -> None:
     core3 = CMMCorePlus()
     with pytest.raises((OSError, RuntimeError)):
         core3.loadSystemConfiguration(str(save_path))
+
+
+def test_config_set_emitted_after_py_devices_applied() -> None:
+    """configSet must fire only after all Python device properties are applied."""
+
+    class Wheel(StateDevice):
+        def __init__(self, labels: dict[int, str]) -> None:
+            self._state = 0
+            super().__init__(labels)
+
+        def get_state(self) -> int:
+            return self._state
+
+        def set_state(self, position: int) -> None:
+            self._state = position
+
+    core = UniMMCore()
+    core.loadPyDevice("LED", Wheel({0: "CYAN", 1: "UV"}))
+    core.loadPyDevice("Filter Wheel", Wheel({0: "em450", 1: "em520"}))
+    core.initializeAllDevices()
+
+    core.defineConfig("Channel", "A", "LED", "Label", "CYAN")
+    core.defineConfig("Channel", "A", "Filter Wheel", "Label", "em450")
+    core.defineConfig("Channel", "B", "LED", "Label", "UV")
+    core.defineConfig("Channel", "B", "Filter Wheel", "Label", "em520")
+    core.setConfig("Channel", "A")
+
+    order: list[str] = []
+    snapshots: list[tuple[str, str, str, str, str, str, str, str]] = []
+
+    core.events.propertyChanged.connect(
+        lambda dev, prop, _val: order.append(f"prop:{dev}.{prop}")
+    )
+
+    def _on_config_set(group: str, config: str) -> None:
+        order.append(f"configSet:{group}.{config}")
+        snapshots.append(
+            (
+                group,
+                config,
+                str(core.getProperty("LED", "Label")),
+                str(core.getProperty("Filter Wheel", "Label")),
+                str(core.getPropertyFromCache("LED", "Label")),
+                str(core.getPropertyFromCache("Filter Wheel", "Label")),
+                core.getCurrentConfig("Channel"),
+                core.getCurrentConfigFromCache("Channel"),
+            )
+        )
+
+    core.events.configSet.connect(_on_config_set)
+    core.setConfig("Channel", "B")
+
+    assert snapshots == [("Channel", "B", "UV", "em520", "UV", "em520", "B", "B")]
+    assert order[-1] == "configSet:Channel.B"
+
+
+def test_config_set_emitted_after_mixed_cpp_and_py_devices_applied(
+    mixed_cfg_path: Path,
+) -> None:
+    """Mixed C++ and Python presets must apply both before configSet fires."""
+    core = UniMMCore()
+    core.loadSystemConfiguration(str(mixed_cfg_path))
+    core.setConfig("Channel", "DAPI")
+
+    snapshots: list[tuple[str, str, str, str, str, str]] = []
+
+    def _on_config_set(group: str, config: str) -> None:
+        snapshots.append(
+            (
+                group,
+                config,
+                str(core.getProperty("Emission", "Label")),
+                str(core.getProperty("Dichroic", "Label")),
+                core.getCurrentConfig("Channel"),
+                core.getCurrentConfigFromCache("Channel"),
+            )
+        )
+
+    core.events.configSet.connect(_on_config_set)
+    core.setConfig("Channel", "FITC")
+
+    assert snapshots == [("Channel", "FITC", "Chroma-HQ535", "FITC", "FITC", "FITC")]
+
+
+def test_config_set_not_emitted_when_py_property_fails() -> None:
+    """If applying a Python preset property fails, configSet must not fire."""
+
+    class FailingWheel(PyFilterWheel):
+        def set_state(self, position: int) -> None:
+            if position == 1:
+                raise ValueError("hardware fault")
+            super().set_state(position)
+
+    core = UniMMCore()
+    core.loadPyDevice("Dichroic", FailingWheel())
+    core.initializeAllDevices()
+    core.defineConfig("Channel", "OK", "Dichroic", "Label", "Empty")
+    core.defineConfig("Channel", "Broken", "Dichroic", "Label", "DAPI")
+    core.setConfig("Channel", "OK")
+
+    seen: list[tuple[str, str]] = []
+    core.events.configSet.connect(lambda g, c: seen.append((g, c)))
+
+    with pytest.raises(RuntimeError, match="Failed to apply"):
+        core.setConfig("Channel", "Broken")
+
+    assert seen == []
+    assert core.getCurrentConfig("Channel") == "OK"
